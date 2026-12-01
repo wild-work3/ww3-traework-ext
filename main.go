@@ -84,12 +84,12 @@ func (n netFlags) cfg() map[string]any {
 
 func main() {
 	app := cli.NewApp(pluginName, "TraeWork 渠道插件（traework / traecode）", plugin.ModeCall)
+	channelManifest := channel.Manifest()
+	app.SetManifestVersion(channelManifest.ID, channelManifest.Version,
+		channelManifest.Protocol.Min, channelManifest.Protocol.Max) // --version 自报身份（W3-57）
 
 	pCall := app.Cmd("call", "协议模式（core 调用）")
 	dataCall := pCall.Str("data", "", "插件数据目录")
-
-	pStdio := app.Cmd("stdio", "stdio 协议模式（调试）")
-	dataStdio := pStdio.Str("data", "", "插件数据目录")
 
 	pManifest := app.Cmd("manifest", "打印插件清单")
 	manOut := pManifest.Str("out", "", "写入文件（默认 stdout）")
@@ -129,10 +129,7 @@ func main() {
 	switch cmd.CmdName() {
 	case plugin.ModeCall:
 		dataDirGlobal = cli.ResolveData(*dataCall)
-		serve(cmd.CmdName())
-	case plugin.ModeStdio:
-		dataDirGlobal = cli.ResolveData(*dataStdio)
-		serve(cmd.CmdName())
+		serve()
 	case "manifest":
 		dispatchManifest(*manOut)
 	case "ping":
@@ -159,14 +156,14 @@ func main() {
 }
 
 // serve 进入协议服务循环（真实入口）。
-func serve(mode string) {
+func serve() {
 	log, err := cli.NewLogger(pluginName, cli.LogPath(dataDirGlobal, pluginName))
 	if err != nil {
 		fail("初始化日志失败: %v", err)
 	}
 	channel.Log = log
 	defer log.Close()
-	if err := channel.Serve(context.Background(), mode, dataDirGlobal, os.Stdin, os.Stdout); err != nil {
+	if err := channel.Serve(context.Background(), dataDirGlobal, os.Stdin, os.Stdout); err != nil {
 		log.Errorf("服务退出: %v", err)
 		os.Exit(1)
 	}

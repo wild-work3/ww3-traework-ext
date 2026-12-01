@@ -295,11 +295,6 @@ func (c *Client) FetchModels(a *Auth) ([]meta.ModelInfo, error) {
 	return out, nil
 }
 
-type Pricing struct {
-	Input  *float64
-	Output *float64
-}
-
 func (c *Client) fetchModelsForPool(a *Auth, function string) ([]meta.ModelInfo, error) {
 	reqBody, _ := json.Marshal(map[string]any{
 		"function":            function,
@@ -384,8 +379,14 @@ func (e poolEntry) metaOf() (ctxWindow, maxTokens int, images bool) {
 	return ctxWindow, maxTokens, e.DisplayConfig.Multimodal
 }
 
-// FetchModelPricing 拉取定价（credits per 1M tokens 等）。
-func (c *Client) FetchModelPricing(a *Auth) (map[string]Pricing, error) {
+// FetchModelPricing 从 /api/remote/v1/models 拉取模型积分倍率（对齐旧版 dev
+// FetchModelPricing 口径）：请求 GET {pricingBase}/EpModelsPricing?functions=...&show_custom_model=true，
+// 返回 模型ID → 倍率。注意 Rate 是「每次请求消耗的积分倍数」，不是 ¥/k 绝对单价。
+//
+// 去重口径：同一模型可能出现在多个 function 分组下，且倍率未必一致
+// （实测豆包 Seed-2.1-Pro：solo_agent=0.08 / _remote=0.8）。对话按主 function
+// 计费，故主 function（PricingPrimary）的结果优先，非主分组仅作兜底。
+func (c *Client) FetchModelPricing(a *Auth) (map[string]float64, error) {
 	url := c.pricingBase() + EpModelsPricing +
 		"?functions=" + c.PricingFunctions + "&show_custom_model=true"
 	req, err := http.NewRequest(http.MethodGet, url, nil)
@@ -398,76 +399,91 @@ func (c *Client) FetchModelPricing(a *Auth) (map[string]Pricing, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	// 8MB 上限：模型定价列表随模型数膨胀，与 doJSON 同步放宽；超限显式报错
+	// 而非截半截后由 Unmarshal 误报语法错误。
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONBody+1))
 	if err != nil {
 		return nil, err
 	}
+	if int64(len(raw)) > maxJSONBody {
+		return nil, errors.New("traework: pricing response body exceeds max JSON body")
+	}
 	if resp.StatusCode >= 400 {
 		return nil, errorFor(resp.StatusCode, string(raw))
 	}
-	var out struct {
+	var env struct {
+		Code int `json:"code"`
 		Data struct {
 			List []struct {
-				Models []struct {
-					Name        string          `json:"name"`
-					Consumption json.RawMessage `json:"consumption_rate"`
-					Discount    json.RawMessage `json:"discount"`
+				Function string `json:"function"`
+				Models   []struct {
+					Name     string `json:"name"`
+					Features string `json:"features"` // JSON 字符串
 				} `json:"models"`
 			} `json:"list"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(raw, &out); err != nil {
+	if err := json.Unmarshal(raw, &env); err != nil {
 		return nil, fmt.Errorf("traework: decode pricing: %w", err)
 	}
-	pricingByModel := map[string]Pricing{}
-	for _, group := range out.Data.List {
-		for _, m := range group.Models {
+	if env.Code != 0 {
+		return nil, fmt.Errorf("traework: pricing api code=%d", env.Code)
+	}
+	byName := make(map[string]float64)
+	for _, fn := range env.Data.List {
+		isPrimary := c.PricingPrimary != "" && fn.Function == c.PricingPrimary
+		for _, m := range fn.Models {
 			name := strings.TrimSpace(m.Name)
 			if name == "" {
 				continue
 			}
-			p := parseTraeFeatures(m.Consumption, m.Discount)
-			if p.Input == nil && p.Output == nil {
+			rate := parseTraeFeatures(m.Features)
+			if rate <= 0 {
 				continue
 			}
-			if _, exists := pricingByModel[name]; !exists {
-				pricingByModel[name] = p
+			if _, seen := byName[name]; !seen || isPrimary {
+				byName[name] = rate
 			}
 		}
 	}
-	return pricingByModel, nil
+	if len(byName) == 0 {
+		return nil, errors.New("traework: pricing api returned empty")
+	}
+	return byName, nil
 }
 
-type featureData struct {
-	Enable bool `json:"enable"`
-	Data   struct {
-		Rate            float64 `json:"rate"`
-		ConsumptionRate float64 `json:"consumption_rate"`
-	} `json:"data"`
-}
-
-func parseTraeFeatures(consumption, discount json.RawMessage) Pricing {
-	var p Pricing
-	var base float64
-	if len(consumption) > 0 {
-		var f featureData
-		if json.Unmarshal(consumption, &f) == nil && f.Enable {
-			base = f.Data.Rate
-		}
+// parseTraeFeatures 解析 features JSON 字符串中的 consumption_rate.rate。
+// 若有 discount 则优先取折扣价。解析失败/缺字段一律返回 0（调用方跳过该模型，
+// 面板显 unknown，不臆造）。
+func parseTraeFeatures(features string) float64 {
+	if features == "" {
+		return 0
 	}
-	rate := base
-	if len(discount) > 0 {
-		var f featureData
-		if json.Unmarshal(discount, &f) == nil && f.Enable && f.Data.ConsumptionRate > 0 {
-			rate = f.Data.ConsumptionRate
-		}
+	var f struct {
+		ConsumptionRate struct {
+			Enable bool `json:"enable"`
+			Data   struct {
+				Rate float64 `json:"rate"`
+			} `json:"data"`
+		} `json:"consumption_rate"`
+		Discount struct {
+			Enable bool `json:"enable"`
+			Data   struct {
+				ConsumptionRate float64 `json:"consumption_rate"`
+			} `json:"data"`
+		} `json:"discount"`
 	}
-	if rate > 0 {
-		v := rate
-		p.Input = &v
-		p.Output = &v
+	if err := json.Unmarshal([]byte(features), &f); err != nil {
+		return 0
 	}
-	return p
+	// 折扣价优先
+	if f.Discount.Enable && f.Discount.Data.ConsumptionRate > 0 {
+		return f.Discount.Data.ConsumptionRate
+	}
+	if f.ConsumptionRate.Enable && f.ConsumptionRate.Data.Rate > 0 {
+		return f.ConsumptionRate.Data.Rate
+	}
+	return 0
 }
 
 // CheckinStatus 查询当日签到状态与可用积分。

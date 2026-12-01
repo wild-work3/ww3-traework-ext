@@ -59,18 +59,18 @@ func NewDaemon(dataDir string) *Daemon {
 	return &Daemon{
 		dataDir: dataDir,
 		login:   tw.NewLoginManager(dataDir),
-		stat:    stat.Open(dataDir),
+		stat:    stat.OpenFor(dataDir, PluginID),
 	}
 }
 
 // Serve 是进程入口：按 core 指定的模式跑单次或常驻 stdio 协议。
-func Serve(ctx context.Context, mode, dataDir string, in io.Reader, out io.Writer) error {
+func Serve(ctx context.Context, dataDir string, in io.Reader, out io.Writer) error {
 	d := NewDaemon(dataDir)
 	r := registry(d)
-	if mode == plugin.ModeCall {
-		return r.ServeOnce(ctx, in, out)
-	}
-	return r.ServeStdio(ctx, in, out)
+	// W3-59：请求/响应落盘（WW3_TRACE=1 时生效）。
+	r.SetTrace(cli.Trace(dataDir, PluginID))
+	_ = plugin.ModeCall // 唯一形态（W3-65）：control/conversation 都只走 call
+	return r.ServeOnce(ctx, in, out)
 }
 
 // Manifest 声明插件元信息与能力（只注册这里列出的方法）。
@@ -83,16 +83,14 @@ func Manifest() meta.Manifest {
 			{ID: "traecode", Name: "TraeCode", Config: map[string]any{"variant": "traecode"}},
 		},
 		Version: "1.0.0",
-		Kind:    "channel",
 		Protocol: meta.ProtocolRng{
 			Min: 1,
 			Max: 1,
 		},
 		Execution: meta.Execution{
-			Control:            plugin.ModeCall,
-			Conversation:       plugin.ModeCall,
-			MaxWorkers:         4,
-			IdleTimeoutSeconds: 0,
+			Control:      plugin.ModeCall,
+			Conversation: plugin.ModeCall,
+			MaxWorkers:   4,
 		},
 		Capabilities: meta.Capabilities{
 			Control: []string{
@@ -412,11 +410,21 @@ func (d *Daemon) modelsList(_ context.Context, p Raw) (Raw, *Err) {
 		k := errKindOf(err)
 		return nil, errf(k, scopeOfKind(k), "拉取模型失败: %v", err)
 	}
+	// 模型倍率（W3-60）：失败静默降级 —— 拉不到就让 Pricing 留 nil，面板显 unknown。
+	// 对齐旧版 RefreshPricing 对失败渠道的处理：跳过，不报错不臆造。
+	rates, perr := c.FetchModelPricing(acct)
+	if perr != nil && Log != nil {
+		Log.Infof("models.list: 拉取模型倍率失败（降级为 unknown）: %v", perr)
+	}
 	prefix := cfg.profile().Prefix
 	if ms == nil {
 		ms = []meta.ModelInfo{}
 	}
 	for i := range ms {
+		// 先按裸模型 ID 对上倍率，再加变体前缀（上游倍率表用的是裸名）。
+		if rate, ok := rates[ms[i].ID]; ok {
+			ms[i].Pricing = &meta.Pricing{Rate: rate}
+		}
 		ms[i].ID = prefix + ms[i].ID
 	}
 	return mustJSON(map[string]any{"models": ms}), nil

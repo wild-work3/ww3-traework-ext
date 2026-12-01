@@ -35,8 +35,11 @@ type authFileDoc struct {
 
 // AuthFileID 返回凭据文件名（去 .json），也是 core 的 account_uid。
 func AuthFileID(uid string) string {
-	return "trae-" + strings.TrimSpace(uid)
+	return authFilePrefix + "-" + strings.TrimSpace(uid)
 }
+
+// authFilePrefix 是凭据文件名前缀。共享 auths 目录，按前缀认领本插件凭据（W3-58）。
+const authFilePrefix = "trae"
 
 // authsDir 返回 <data>/auths。
 func authsDir(dataDir string) string { return filepath.Join(dataDir, "auths") }
@@ -253,7 +256,12 @@ func ListAuths(dataDir string) ([]*Auth, error) {
 		if !strings.HasSuffix(name, ".json") || strings.HasPrefix(name, ".") {
 			continue
 		}
-		a, err := LoadAuth(dataDir, strings.TrimSuffix(name, ".json"))
+		base := strings.TrimSuffix(name, ".json")
+		// 共享 auths 目录，按前缀认领本插件凭据（W3-58）
+		if !strings.HasPrefix(base, authFilePrefix+"-") {
+			continue
+		}
+		a, err := LoadAuth(dataDir, base)
 		if err != nil {
 			continue
 		}
