@@ -1,7 +1,6 @@
 {
   "schema": 1,
   "id": "traework",
-  "kind": "channel",
   "model": "traework/mock-flash",
   "live_model": "traework/doubao-seed-code",
   "auth": {
@@ -19,6 +18,11 @@
     "nickname": "traework-mock",
     "uid": "traework-mock"
   },
+  "auth_name": "trae-mock",
+  "auth_prefixes": [
+    "trae",
+    "traework"
+  ],
   "extra_config": {
     "variant": "traework"
   },
@@ -71,10 +75,6 @@
       "kind": "json",
       "body": "{\"checked_in\":false,\"credits\":100,\"enable\":true,\"code\":0,\"success\":true}"
     }
-  ],
-  "auth_prefixes": [
-    "trae",
-    "traework"
   ],
   "notes": [
     "SOLO 命名事件流（event: output/token_usage/done），**不输出 [DONE]** 为刻意行为",

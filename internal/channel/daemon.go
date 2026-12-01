@@ -82,7 +82,7 @@ func Manifest() meta.Manifest {
 			{ID: "traework", Name: "TraeWork", Config: map[string]any{"variant": "traework"}},
 			{ID: "traecode", Name: "TraeCode", Config: map[string]any{"variant": "traecode"}},
 		},
-		Version: "1.0.0",
+		Version: "1.0.1",
 		Protocol: meta.ProtocolRng{
 			Min: 1,
 			Max: 1,
