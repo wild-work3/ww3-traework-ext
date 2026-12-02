@@ -1,8 +1,8 @@
 package channel
 
 import (
-	"wild-work3/traework-ext/internal/protocol/errkind"
-	"wild-work3/traework-ext/internal/protocol/jsonl"
+	"github.com/wild-work3/ww3-protocol/errkind"
+	"github.com/wild-work3/ww3-protocol/jsonl"
 )
 
 // Raw 是协议裸 JSON。

@@ -3,7 +3,7 @@ package tw
 import (
 	"strings"
 
-	"wild-work3/traework-ext/internal/protocol/errkind"
+	"github.com/wild-work3/ww3-protocol/errkind"
 )
 
 // Error 是上游 HTTP 错误的归一化载体：Kind 已按状态码优先规则映射。

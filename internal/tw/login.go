@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"wild-work3/traework-ext/internal/protocol/authflow"
-	"wild-work3/traework-ext/internal/protocol/errkind"
+	"github.com/wild-work3/ww3-protocol/authflow"
+	"github.com/wild-work3/ww3-protocol/errkind"
 )
 
 // 登录实现：loopback_callback + PKCE。

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"wild-work3/traework-ext/internal/protocol/meta"
+	"github.com/wild-work3/ww3-protocol/meta"
 )
 
 // maxJSONBody 是非流式 JSON 响应的读取上限。
